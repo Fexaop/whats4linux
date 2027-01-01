@@ -44,6 +44,7 @@ type fakeWA struct {
 	parseWeb           func(chat types.JID, web *waWeb.WebMessageInfo) (*events.Message, error)
 	decryptVote        func(ctx context.Context, v *events.Message) (*waE2E.PollVoteMessage, error)
 	decryptSecret      func(ctx context.Context, v *events.Message) (*waE2E.Message, error)
+	decryptComment     func(ctx context.Context, v *events.Message) (*waE2E.Message, error)
 	markRead           func(ctx context.Context, ids []types.MessageID, chat, sender types.JID) error
 	upload             func(ctx context.Context, data []byte, mt whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
 	download           func(ctx context.Context, msg whatsmeow.DownloadableMessage) ([]byte, error)
@@ -289,6 +290,14 @@ func (f *fakeWA) DecryptSecretEncryptedMessage(ctx context.Context, v *events.Me
 		return f.decryptSecret(ctx, v)
 	}
 	return nil, whatsmeow.ErrOriginalMessageSecretNotFound
+}
+
+func (f *fakeWA) DecryptComment(ctx context.Context, v *events.Message) (*waE2E.Message, error) {
+	f.record("DecryptComment")
+	if f.decryptComment != nil {
+		return f.decryptComment(ctx, v)
+	}
+	return nil, whatsmeow.ErrNotEncryptedCommentMessage
 }
 
 // MarkRead models whatsmeow's: the type defaults to "read" and is

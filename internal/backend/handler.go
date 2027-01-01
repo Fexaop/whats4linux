@@ -136,7 +136,31 @@ func (b *Backend) handleMessage(v *events.Message) {
 		b.applyEventResponse(v, resp)
 		return
 	}
-	c := convert(v.Info, v.Message, b.canon)
+	msg := v.Message
+	if enc := msg.GetEncCommentMessage(); enc != nil {
+		wc := b.client()
+		if wc == nil || enc.GetTargetMessageKey().GetID() == "" {
+			return
+		}
+		if ds := wc.DeviceStore(); ds == nil || ds.MsgSecrets == nil {
+			return
+		}
+		content, err := wc.DecryptComment(b.ctx, v)
+		if err != nil {
+			b.log.Warnf("decrypt comment %s: %v", v.Info.ID, err)
+			return
+		}
+		if content == nil {
+			return
+		}
+		// Carry the comment target like the plaintext CommentMessage
+		// wrapper, so conversion links the parent and keeps any quote of
+		// the decrypted content.
+		msg = &waE2E.Message{CommentMessage: &waE2E.CommentMessage{
+			Message: content, TargetMessageKey: enc.GetTargetMessageKey(),
+		}}
+	}
+	c := convert(v.Info, msg, b.canon)
 	c.raw = v
 	if c.op == opSkip {
 		if cover, ok := b.eventCoverFor(v); ok {

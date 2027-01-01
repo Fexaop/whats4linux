@@ -85,6 +85,9 @@ func convertComment(info types.MessageInfo, cm *waE2E.CommentMessage, canon func
 		}
 		c.msg.ReplyToID = key.GetID()
 		c.msg.ReplyToSender = canonJIDString(canon, key.GetParticipant())
+		if c.msg.ReplyToSender == "" {
+			c.msg.ReplyToSender = canonJIDString(canon, info.MsgMetaInfo.ThreadMessageSenderJID.String())
+		}
 	}
 	return c
 }

@@ -201,6 +201,76 @@ func TestConvertCommentMessage(t *testing.T) {
 	}
 }
 
+// Comments whose parent arrives in MessageInfo.MsgMetaInfo (CommentMetadata
+// in history) link to it like wrapped CommentMessage comments. Own quotes
+// win, then the CommentMessage target, then MsgMetaInfo; empty metadata
+// changes nothing.
+func TestConvertMsgMetaReply(t *testing.T) {
+	in := info(group, dm, false)
+	in.MsgMetaInfo.ThreadMessageID = "ANN1"
+	in.MsgMetaInfo.ThreadMessageSenderJID = jid("111@lid")
+
+	got := convert(in, text("comment *one*"), testCanon)
+	if got.op != opSave || got.msg.Text != "comment one" || len(got.msg.Entities) != 1 {
+		t.Fatalf("meta comment: op %d %+v", got.op, got.msg)
+	}
+	if got.msg.ReplyToID != "ANN1" || got.msg.ReplyToSender != "999@s.whatsapp.net" {
+		t.Fatalf("meta reply: %q %q", got.msg.ReplyToID, got.msg.ReplyToSender)
+	}
+	// Empty metadata is unchanged: no reply is invented.
+	plain := convert(info(group, dm, false), text("comment"), testCanon)
+	if plain.msg.ReplyToID != "" || plain.msg.ReplyToSender != "" {
+		t.Fatalf("empty metadata reply: %q %q", plain.msg.ReplyToID, plain.msg.ReplyToSender)
+	}
+	// Own ContextInfo quote wins over MsgMetaInfo.
+	own := convert(in, replyTo("re", "Q1", "quoted"), testCanon)
+	if own.msg.ReplyToID != "Q1" || own.msg.ReplyToSender != dm {
+		t.Fatalf("own quote: %q %q", own.msg.ReplyToID, own.msg.ReplyToSender)
+	}
+	// Wrapped CommentMessage target wins over MsgMetaInfo; a target without
+	// a participant takes its sender from MsgMetaInfo.
+	wrapped := convert(in, &waE2E.Message{CommentMessage: &waE2E.CommentMessage{
+		Message: text("wrapped"), TargetMessageKey: &waCommon.MessageKey{ID: proto.String("T1")},
+	}}, testCanon)
+	if wrapped.op != opSave || wrapped.msg.ReplyToID != "T1" || wrapped.msg.ReplyToSender != "999@s.whatsapp.net" {
+		t.Fatalf("wrapped target: op %d reply %q %q", wrapped.op, wrapped.msg.ReplyToID, wrapped.msg.ReplyToSender)
+	}
+	// A target participant wins over MsgMetaInfo's sender.
+	wrapped = convert(in, &waE2E.Message{CommentMessage: &waE2E.CommentMessage{
+		Message: text("wrapped"), TargetMessageKey: &waCommon.MessageKey{
+			ID: proto.String("T2"), Participant: proto.String("555@s.whatsapp.net"),
+		},
+	}}, testCanon)
+	if wrapped.msg.ReplyToID != "T2" || wrapped.msg.ReplyToSender != "555@s.whatsapp.net" {
+		t.Fatalf("target sender: %q %q", wrapped.msg.ReplyToID, wrapped.msg.ReplyToSender)
+	}
+	// A target without an ID falls back to MsgMetaInfo.
+	wrapped = convert(in, &waE2E.Message{CommentMessage: &waE2E.CommentMessage{
+		Message: text("wrapped"), TargetMessageKey: &waCommon.MessageKey{Participant: proto.String("555@s.whatsapp.net")},
+	}}, testCanon)
+	if wrapped.msg.ReplyToID != "ANN1" || wrapped.msg.ReplyToSender != "999@s.whatsapp.net" {
+		t.Fatalf("metadata fallback: %q %q", wrapped.msg.ReplyToID, wrapped.msg.ReplyToSender)
+	}
+	// A CommentMessage's own quote still wins over target and metadata.
+	wrapped = convert(in, &waE2E.Message{CommentMessage: &waE2E.CommentMessage{
+		Message: replyTo("re", "Q2", "quoted"), TargetMessageKey: &waCommon.MessageKey{ID: proto.String("T1")},
+	}}, testCanon)
+	if wrapped.msg.ReplyToID != "Q2" || wrapped.msg.ReplyToSender != dm {
+		t.Fatalf("comment own quote: %q %q", wrapped.msg.ReplyToID, wrapped.msg.ReplyToSender)
+	}
+	// Only saved messages take the reply link: a reaction stays a reaction.
+	r := convert(in, &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{
+		Key: mkey("R1"), Text: proto.String("👍"),
+	}}, testCanon)
+	if r.op != opReaction || r.msg.ReplyToID != "" || r.msg.ReplyToSender != "" {
+		t.Fatalf("reaction with metadata: op %d reply %q %q", r.op, r.msg.ReplyToID, r.msg.ReplyToSender)
+	}
+	// A raw encrypted comment is still skipped even with metadata present.
+	if enc := convert(in, &waE2E.Message{EncCommentMessage: &waE2E.EncCommentMessage{}}, testCanon); enc.op != opSkip {
+		t.Fatalf("raw encrypted comment op %d", enc.op)
+	}
+}
+
 // Business, channel, call and payment payloads become text rows with a
 // sensible summary.
 func TestConvertMoreSpecialMessages(t *testing.T) {

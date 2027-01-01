@@ -105,6 +105,39 @@ func TestGroupSenderMatchesQuoteAfterContactLookup(t *testing.T) {
 	}
 }
 
+// TestAnnouncementBubbleShowsQuote: an announcement comment's reply quote is
+// shown in the bubble like anywhere else (not suppressed by the centred
+// announcement layout).
+func TestAnnouncementBubbleShowsQuote(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	registerQuoteExtensions()
+	w := annRow(annChat)
+	q := &model.Quote{MessageID: "ANN1", SenderID: "555@s.whatsapp.net", Kind: model.KindText, Text: "announcement"}
+	m := model.Message{ID: "C1", ChatID: annChat.ID, SenderID: "999@s.whatsapp.net", SenderName: "Commenter",
+		Kind: model.KindText, Text: "comment *one*", Quote: q, At: extT0}
+	w.bind(msgRow(m), true)
+	p := quoteTestPart(w)
+	if !quoteTestShown(p) || !w.parts.box(SlotQuote).Visible() {
+		t.Fatal("announcement comment quote hidden")
+	}
+	if p.view.snippet.Text() != "announcement" {
+		t.Fatalf("quote snippet %q", p.view.snippet.Text())
+	}
+	if w.content.HAlign() != gtk.AlignCenter || w.annHeader == nil || !w.annHeader.Visible() || w.annName.Text() != "Commenter" {
+		t.Fatal("announcement layout lost with quote")
+	}
+	if !w.bubble.HasCSSClass("quoted") {
+		t.Fatal("quoted bubble class missing")
+	}
+	// Recycled to a comment without a quote, the slot hides again.
+	m.ID, m.Quote = "C2", nil
+	w.bind(msgRow(m), true)
+	if quoteTestShown(p) || w.parts.box(SlotQuote).Visible() || w.bubble.HasCSSClass("quoted") {
+		t.Fatal("quote shown on comment without one")
+	}
+}
+
 // TestAnnouncementSenderHeaderEveryBubble: each received announcement
 // bubble starts with the sender's avatar and name, also inside a run
 // (not only on its first bubble); our own bubbles have none, and the

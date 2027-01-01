@@ -117,11 +117,11 @@ func pollFromMessage(msg *waE2E.Message) *waE2E.PollCreationMessage {
 }
 
 // isNoise reports payloads that are protocol or encrypted side data rather
-// than something to show: encrypted reactions/comments/event responses,
-// call logs, placeholders, secret-encrypted wrappers, history
-// bundles and status notifications.
+// than something to show: encrypted reactions/event responses, call logs,
+// placeholders, secret-encrypted wrappers, history bundles and status
+// notifications.
 func isNoise(msg *waE2E.Message) bool {
-	return msg.GetEncReactionMessage() != nil || msg.GetEncCommentMessage() != nil ||
+	return msg.GetEncReactionMessage() != nil ||
 		msg.GetEncEventResponseMessage() != nil ||
 		msg.GetPlaceholderMessage() != nil || msg.GetSecretEncryptedMessage() != nil ||
 		msg.GetMessageHistoryBundle() != nil ||
@@ -159,7 +159,9 @@ func convert(info types.MessageInfo, raw *waE2E.Message, canon func(types.JID) t
 	}
 	msg := unwrapMessage(raw)
 	if cm := msg.GetCommentMessage(); cm != nil {
-		return convertComment(info, cm, canon)
+		c := convertComment(info, cm, canon)
+		applyMsgMetaReply(info, &c, canon)
+		return c
 	}
 	c := convertContent(info, msg, canon)
 	if c.op != opSkip {
@@ -179,6 +181,7 @@ func convert(info types.MessageInfo, raw *waE2E.Message, canon func(types.JID) t
 			}
 		}
 	}
+	applyMsgMetaReply(info, &c, canon)
 	return c
 }
 
@@ -263,6 +266,10 @@ func convertContent(info types.MessageInfo, msg *waE2E.Message, canon func(types
 			return converted{}
 		}
 		return converted{op: opSave, msg: head}
+	case msg.GetEncCommentMessage() != nil:
+		// Encrypted comments are decrypted by handleMessage before convert;
+		// a raw payload has no readable content.
+		return converted{}
 	case isNoise(msg), isHidden(msg), isEmptyContent(msg):
 		return converted{}
 	}
@@ -508,6 +515,23 @@ func applyContext(m *model.Message, ci *waE2E.ContextInfo, canon func(types.JID)
 	if m.Forwarded {
 		m.ForwardingScore = max(int(ci.GetForwardingScore()), 1)
 	}
+}
+
+// applyMsgMetaReply links a comment to the message it comments on when it
+// has no quote of its own. History comments carry their parent in
+// MessageInfo.MsgMetaInfo (from CommentMetadata); empty metadata leaves the
+// message unchanged. Own ContextInfo quotes and CommentMessage targets take
+// precedence (their ReplyToID is already set).
+func applyMsgMetaReply(info types.MessageInfo, c *converted, canon func(types.JID) types.JID) {
+	meta := info.MsgMetaInfo
+	if c.op != opSave || meta.ThreadMessageID == "" || c.msg.ReplyToID != "" {
+		return
+	}
+	if canon == nil {
+		canon = nonAD
+	}
+	c.msg.ReplyToID = string(meta.ThreadMessageID)
+	c.msg.ReplyToSender = canonJIDString(canon, meta.ThreadMessageSenderJID.String())
 }
 
 func imageMedia(img *waE2E.ImageMessage) *store.Media {
